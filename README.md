@@ -47,7 +47,7 @@ Run `<script> --help` for complete options.
 | [docs/verification.md](docs/verification.md) | Verification tiers and what they check |
 | [docs/restore-guide.md](docs/restore-guide.md) | Restore semantics, ownership mapping, SELinux |
 | [docs/known-limitations.md](docs/known-limitations.md) | Current limitations and workarounds |
-| **MANUAL.md** | Operational manual with worked examples and troubleshooting |
+| [MANUAL.md](MANUAL.md) | Operational manual with worked examples and troubleshooting |
 
 ## At a glance
 
