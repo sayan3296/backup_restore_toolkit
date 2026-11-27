@@ -36,6 +36,9 @@ env/
 *.tar.zst
 SHA256SUMS
 
+# Project documentation (local/generated versions)
+SUMMARY.md
+
 # Temporary files
 *.tmp
 *.log
