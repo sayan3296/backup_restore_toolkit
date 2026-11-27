@@ -1,0 +1,50 @@
+# Test artifacts
+/tmp/
+/test_*/
+*.test.sh
+
+# IDE and editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.project
+.classpath
+
+# Node.js (for future UI)
+node_modules/
+npm-debug.log
+yarn-error.log
+dist/
+build/
+
+# Python (for future backend)
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.env.local
+.env*.local
+
+# Local backups and snapshots
+/backups/
+/snapshots/
+*.tar.zst
+SHA256SUMS
+
+# Temporary files
+*.tmp
+*.log
+.*.swp
+*.bak
+
+# Local configuration overrides
+.claude/settings.local.json
+
+# OS
+.Trash-*
+lost+found/
