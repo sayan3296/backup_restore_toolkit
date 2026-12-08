@@ -93,6 +93,14 @@ Encryption adds complexity (key management, password prompts, slow operations). 
 - Encrypt the disk itself (LUKS, BitLocker)
 - Keep the disk in a physically secure location
 
+**Note on `chmod`:** `backup.sh` and `verify.sh` `chmod 0600`/`0700` the files
+and directories they create (`backup.meta`, `manifest.tsv`, each archive,
+`SHA256SUMS`). On the exFAT/NTFS destination this toolkit is built around, a
+normal Linux mount typically can't hold per-file POSIX permission bits at
+all, so these calls are usually a silent no-op there — the warning above is
+the real protection, not the `chmod` calls. They still help on a destination
+that *can* hold permission bits (e.g. an ext4/btrfs USB disk).
+
 ---
 
 ## Filenames with newlines
@@ -146,7 +154,7 @@ sudo mkfs.exfat -n BACKUP /dev/sdX1
 We use tar's native exclude mechanism for consistency and performance.
 
 **Workaround:**
-See the patterns table in `excludes-home.conf` or `excludes-system.conf` for examples. Patterns are well-commented.
+See the patterns table in `profiles/excludes-home.conf` or `profiles/excludes-system.conf` for examples. Patterns are well-commented.
 
 ---
 

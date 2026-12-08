@@ -47,6 +47,7 @@ Run `<script> --help` for complete options.
 | [docs/verification.md](docs/verification.md) | Verification tiers and what they check |
 | [docs/restore-guide.md](docs/restore-guide.md) | Restore semantics, ownership mapping, SELinux |
 | [docs/known-limitations.md](docs/known-limitations.md) | Current limitations and workarounds |
+| [docs/rsync-mirror.md](docs/rsync-mirror.md) | Rsync mirror companion scripts: fast incremental alternative to tar-based backup |
 | [MANUAL.md](MANUAL.md) | Operational manual with worked examples and troubleshooting |
 
 ## At a glance
@@ -58,16 +59,18 @@ Run `<script> --help` for complete options.
 - `collect-system-snapshot.sh` — capture 18 categories of system state
 - `lib/common.sh` — shared utilities (sourced by others)
 
-**Exclude profiles:**
-- `excludes-home.conf` — for user home directories (skips caches, trash, VM images)
-- `excludes-system.conf` — for `/etc`, `/var`, `/srv` and other system trees
-- `excludes-minimal.conf` — near-empty, for data you want backed up in full
+**Exclude profiles** (in `profiles/`):
+- `profiles/excludes-home.conf` — for user home directories (skips caches, trash, VM images)
+- `profiles/excludes-system.conf` — for `/etc`, `/var`, `/srv` and other system trees
+- `profiles/excludes-minimal.conf` — near-empty, for data you want backed up in full
 
 **Key properties:**
 - Read-only with respect to the source (never modifies what you're backing up)
 - One archive per top-level entry (selective restore reads only what it needs)
 - Works with any directory tree (home, /etc, /srv, data volumes, multiple sources on one disk)
-- No Python, no rsync, no borg/restic; just POSIX shell and standard tools
+- The core toolkit needs no Python, no borg/restic; just POSIX shell, tar and zstd.
+  An optional rsync-based companion lives in `rsync/` (`rsync-backup.sh`/
+  `rsync-restore.sh`) for fast incremental mirroring - see [docs/rsync-mirror.md](docs/rsync-mirror.md)
 - No encryption (archives are readable; keep the disk physically secure)
 
 ## License

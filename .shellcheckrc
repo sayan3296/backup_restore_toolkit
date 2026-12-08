@@ -1,0 +1,4 @@
+# Make `# shellcheck source=...` directives resolve relative to each script's
+# own directory, regardless of where shellcheck is invoked from. Needed since
+# rsync/rsync-backup.sh and rsync/rsync-restore.sh source ../lib/common.sh.
+source-path=SCRIPTDIR

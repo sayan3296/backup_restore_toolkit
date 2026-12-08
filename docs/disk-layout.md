@@ -170,7 +170,7 @@ Overall backup run log with timestamps and summaries:
 - Dot-directories (`.ssh`, `.config`, `.local`) each become their own part
 - Dotfiles nested anywhere below are carried by tar's normal recursion
 
-The *only* dotfiles missing from a backup are the ones your exclude profile names explicitly. With the `home` profile that means `.cache` and other regenerable caches listed in `excludes-home.conf`. Check `excludes.used` inside any backup to see exactly what was skipped.
+The *only* dotfiles missing from a backup are the ones your exclude profile names explicitly. With the `home` profile that means `.cache` and other regenerable caches listed in `profiles/excludes-home.conf`. Check `excludes.used` inside any backup to see exactly what was skipped.
 
 ## Fully excluded entries
 

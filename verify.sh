@@ -249,8 +249,7 @@ if ((SAMPLE == 0)); then
 else
     log "--- deep: sampled metadata check (up to $SAMPLE file(s)) ---"
     nparts=${#PART_IDS[@]}
-    quota=$(( SAMPLE / nparts ))
-    ((quota < 1)) && quota=1 || true
+    remaining=$SAMPLE
 
     checked=0
     mismatch=0
@@ -261,9 +260,20 @@ else
         abs="$BACKUP_DIR/parts/${PART_FILES[$i]}"
         [[ -f $abs ]] || continue
 
+        # Spread the remaining sample budget evenly across the parts not yet
+        # visited (ceiling division), so the total sampled across all parts
+        # never exceeds --sample N no matter how many parts there are. A
+        # shortfall in one part (fewer eligible files than its quota) rolls
+        # forward because `remaining` is reduced by the actual pick count,
+        # not by the quota.
+        parts_left=$(( nparts - i ))
+        quota=$(( (remaining + parts_left - 1) / parts_left ))
+        ((quota > 0)) || continue
+
         # Regular files only; hardlink members ('h') carry no data of their own.
         mapfile -t picks < <(awk -F'\t' -v p="$id" '$1 == p && $2 == "-" {print $8}' "$MANIFEST" | shuf -n "$quota")
         ((${#picks[@]} > 0)) || continue
+        remaining=$(( remaining - ${#picks[@]} ))
 
         names=()
         for enc in "${picks[@]}"; do

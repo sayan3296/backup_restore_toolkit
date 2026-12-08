@@ -13,7 +13,7 @@ sudo dnf install -y tar zstd coreutils findutils util-linux-core gawk \
 
 | Package | Provides | Needed for | Optional? |
 |---|---|---|---|
-| `tar` | `tar` (GNU ≥ 1.27, tested on 1.35) | everything. Must support `--xattrs-include`, `--acls`, `--selinux`, `--owner-map` | ❌ Required |
+| `tar` | `tar` (GNU ≥ 1.27, tested on 1.35) | everything. Must support `--xattrs-include`, `--acls`, `--selinux` | ❌ Required |
 | `zstd` | `zstd` | compression and decompression of every archive | ❌ Required |
 | `coreutils` | `sha256sum`, `stat`, `shuf`, `numfmt`, `realpath`, `df`, `du`, `sync`, `uname`, … | checksums, metadata reads, sampling | ❌ Required |
 | `findutils` | `find`, `xargs` | source enumeration, ownership remap | ❌ Required |
@@ -41,7 +41,10 @@ ldd "$(command -v tar)" | grep -E 'libacl|libselinux'
 ## What's NOT needed
 
 - Python
-- rsync
 - borg / restic
 - Network access (all operations are local)
 - Encryption tools (not provided by this toolkit)
+
+`rsync` is **not** needed for `backup.sh`/`restore.sh`/`verify.sh`. It's only
+required for the optional `rsync-backup.sh`/`rsync-restore.sh` companion - see
+[rsync-mirror.md](rsync-mirror.md).

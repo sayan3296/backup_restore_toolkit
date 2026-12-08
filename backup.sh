@@ -120,7 +120,7 @@ if [[ -z $EXCLUDES ]]; then
         home|system|minimal) ;;
         *) die_usage "--profile must be home, system or minimal; got: $PROFILE" ;;
     esac
-    EXCLUDES="$SCRIPT_DIR/excludes-$PROFILE.conf"
+    EXCLUDES="$SCRIPT_DIR/profiles/excludes-$PROFILE.conf"
 else
     PROFILE='custom'
     PROFILE_AUTO=''
@@ -347,7 +347,7 @@ done
 
 # ------------------------------------------------------- create archives --
 
-BENIGN_RE='(file changed as we read it|File removed before we read it|socket ignored|Cannot savedir|file is unchanged)'
+BENIGN_RE='(file changed as we read it|File removed before we read it|socket ignored|Cannot savedir|file is unchanged|Total bytes written)'
 
 OK_IDX=()
 FAILED=0

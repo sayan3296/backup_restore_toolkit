@@ -3,7 +3,8 @@
 #
 # common.sh - shared helpers for the backup_restore_toolkit scripts.
 #
-# Sourced by backup.sh, restore.sh and verify.sh. Not executable on its own.
+# Sourced by backup.sh, restore.sh, verify.sh and the rsync/ companion scripts.
+# Not executable on its own.
 # No function here ever writes outside the caller-supplied backup directory or
 # a mktemp-created scratch directory.
 
@@ -192,6 +193,28 @@ require_backup_dir() {
     return 0
 }
 
+# Validate that a directory looks like a mirror produced by rsync-backup.sh.
+# Same shape as require_backup_dir() above: when pointed at a parent, list
+# the mirrors found underneath instead of just refusing.
+require_rsync_mirror_dir() {
+    local dir=$1 found
+    [[ -d $dir ]] || die_usage "not a directory: $dir"
+
+    if [[ ! -r $dir/rsync.meta ]]; then
+        found=$(find "$dir" -mindepth 1 -maxdepth 4 -type f -name rsync.meta \
+                     -printf '%h\n' 2>/dev/null | sort | head -n 20)
+        if [[ -n $found ]]; then
+            err "$dir is not a mirror, but it contains these - pass one of them to --backup:"
+            printf '%s\n' "$found" | sed 's/^/    /' >&2
+            exit "$EX_USAGE"
+        fi
+        die_usage "missing rsync.meta - not a mirror directory: $dir"
+    fi
+
+    [[ -d $dir/content ]] || die_usage "missing content/ - incomplete mirror: $dir"
+    return 0
+}
+
 # Reject anything that could escape the restore target.
 validate_relpath() {
     local p=$1
@@ -234,9 +257,37 @@ looks_like_home() {
 # Sets EXC_KEPT and EXC_DROPPED.
 EXC_KEPT=0
 EXC_DROPPED=0
+
+# Classify one exclude-profile line against the source root. Shared by
+# translate_excludes() (tar syntax) and translate_excludes_rsync() (rsync
+# syntax) - the rewrite-relative-to-source-root/drop-if-outside logic is
+# identical for both; only how a KEPT pattern is finally emitted differs.
+#
+# Sets _EXC_STATUS to one of: skip | keep | drop_root | drop_outside
+# When _EXC_STATUS=keep, sets _EXC_REL to the pattern relative to the source
+# root (the original line for an already-relative pattern, or the absolute
+# pattern rewritten relative to $src otherwise).
+_exclude_classify() {
+    local src=$1 base=$2 line=$3
+    _EXC_STATUS=skip
+    _EXC_REL=''
+    if [[ -z ${line//[[:space:]]/} || $line == '#'* ]]; then return 0; fi
+    if [[ $line != /* ]]; then
+        _EXC_STATUS=keep
+        _EXC_REL=$line
+    elif [[ $line == "$base"/* ]]; then
+        _EXC_STATUS=keep
+        _EXC_REL=${line#"$base"/}
+    elif [[ $line == "$src" ]]; then
+        _EXC_STATUS=drop_root
+    else
+        _EXC_STATUS=drop_outside
+    fi
+}
+
 translate_excludes() {
     local src=$1 infile=$2 outfile=$3
-    local line rel base
+    local line base
     # "/" must become "" so that "$base"/* is "/*" and not "//*", which would
     # match nothing and silently drop every absolute pattern.
     base=$src
@@ -252,21 +303,85 @@ translate_excludes() {
     } >"$outfile"
 
     while IFS= read -r line || [[ -n $line ]]; do
-        if [[ -z ${line//[[:space:]]/} || $line == '#'* ]]; then continue; fi
-        if [[ $line != /* ]]; then
-            printf '%s\n' "$line" >>"$outfile"
-            EXC_KEPT=$((EXC_KEPT + 1))
-        elif [[ $line == "$base"/* ]]; then
-            rel=${line#"$base"/}
-            printf '%s\n' "$rel" >>"$outfile"
-            EXC_KEPT=$((EXC_KEPT + 1))
-        elif [[ $line == "$src" ]]; then
-            printf '# dropped (would exclude the source root itself): %s\n' "$line" >>"$outfile"
-            EXC_DROPPED=$((EXC_DROPPED + 1))
-        else
-            printf '# dropped (outside the source): %s\n' "$line" >>"$outfile"
-            EXC_DROPPED=$((EXC_DROPPED + 1))
-        fi
+        _exclude_classify "$src" "$base" "$line"
+        case $_EXC_STATUS in
+            skip) continue ;;
+            keep)
+                printf '%s\n' "$_EXC_REL" >>"$outfile"
+                EXC_KEPT=$((EXC_KEPT + 1))
+                ;;
+            drop_root)
+                printf '# dropped (would exclude the source root itself): %s\n' "$line" >>"$outfile"
+                EXC_DROPPED=$((EXC_DROPPED + 1))
+                ;;
+            drop_outside)
+                printf '# dropped (outside the source): %s\n' "$line" >>"$outfile"
+                EXC_DROPPED=$((EXC_DROPPED + 1))
+                ;;
+        esac
+    done <"$infile"
+    return 0
+}
+
+# Like translate_excludes(), but emits patterns in rsync's syntax instead of
+# tar's. Tar (used with --anchored) and rsync have OPPOSITE anchoring
+# defaults for a bare, single-component pattern:
+#   - tar:   .cache        matches ONLY at the source root
+#            */.cache      matches at any depth
+#   - rsync: .cache         matches at ANY depth (rsync implicitly treats a
+#                           pattern with no '/' as if '**/' were prepended)
+#            /.cache        matches ONLY at the source root
+# A pattern that already contains an embedded '/' (other than a trailing
+# one) is anchored to the root in both tools, so it passes through mostly
+# unchanged; rsync's '*' does not cross '/' the way tar's does, which makes
+# such a pattern match one path segment instead of "any number of
+# segments" - accepted as the correct rsync equivalent.
+#
+# Sets EXC_KEPT and EXC_DROPPED, same contract as translate_excludes().
+translate_excludes_rsync() {
+    local src=$1 infile=$2 outfile=$3
+    local line base rel
+    base=$src
+    if [[ $base == '/' ]]; then base=''; fi
+    EXC_KEPT=0
+    EXC_DROPPED=0
+    {
+        printf '# Generated by rsync-backup.sh from %s\n' "$infile"
+        printf '# Source root: %s\n' "$src"
+        printf '# Absolute patterns were rewritten relative to the source root.\n'
+        printf '# Patterns outside the source are listed as "dropped" and not applied.\n'
+        printf '# Translated from tar-exclude syntax to rsync-exclude syntax - see\n'
+        printf '# translate_excludes_rsync() in lib/common.sh for the mapping rules.\n'
+        printf '#\n'
+    } >"$outfile"
+
+    while IFS= read -r line || [[ -n $line ]]; do
+        _exclude_classify "$src" "$base" "$line"
+        case $_EXC_STATUS in
+            skip) continue ;;
+            keep)
+                rel=$_EXC_REL
+                if [[ $rel == '*/'* ]]; then
+                    rel=${rel#'*/'}
+                    # tar's '*' crosses '/', so if a '/' remains after
+                    # stripping the prefix, keep "any depth" for the whole
+                    # remainder rather than anchoring it to the root.
+                    if [[ $rel == */* ]]; then rel="**/$rel"; fi
+                elif [[ $rel != */* ]]; then
+                    rel="/$rel"
+                fi
+                printf '%s\n' "$rel" >>"$outfile"
+                EXC_KEPT=$((EXC_KEPT + 1))
+                ;;
+            drop_root)
+                printf '# dropped (would exclude the source root itself): %s\n' "$line" >>"$outfile"
+                EXC_DROPPED=$((EXC_DROPPED + 1))
+                ;;
+            drop_outside)
+                printf '# dropped (outside the source): %s\n' "$line" >>"$outfile"
+                EXC_DROPPED=$((EXC_DROPPED + 1))
+                ;;
+        esac
     done <"$infile"
     return 0
 }

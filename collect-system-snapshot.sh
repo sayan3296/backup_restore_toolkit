@@ -166,7 +166,7 @@ done
 
 [[ -n $OUTPUT_DIR ]] || { usage >&2; die_usage "--output is required"; }
 
-need_cmd rpm find awk grep cut
+need_cmd rpm find awk grep cut stat
 
 # ------------------------------------------------------------- preflight --
 
@@ -177,6 +177,7 @@ if [[ -e $OUTPUT_DIR ]]; then
     if [[ -n $(find "$OUTPUT_DIR" -mindepth 1 -print -quit) ]]; then
         confirm "output directory is not empty: $OUTPUT_DIR. Overwrite?" \
             || die_usage "aborted by user"
+        find "$OUTPUT_DIR" -mindepth 1 -delete
     fi
 else
     mkdir -p -- "$OUTPUT_DIR"
@@ -234,7 +235,7 @@ fi
 if command -v flatpak >/dev/null 2>&1; then
     {
         printf '# name\tversion\tarch\tbranch\torigin\tinstall-size\n'
-        flatpak list --app --columns=application,version,arch,branch,origin,installed-size 2>/dev/null | \
+        flatpak list --app --columns=application,version,arch,branch,origin,size 2>/dev/null | \
             tail -n +1 | awk 'NF' || true
     } >"$OUTPUT_DIR/packages/flatpak-apps.tsv"
     n=$(grep -c . "$OUTPUT_DIR/packages/flatpak-apps.tsv" || true)
@@ -302,7 +303,7 @@ if command -v systemctl >/dev/null 2>&1; then
 
     # Timers (scheduled tasks)
     {
-        printf '# unit\tactive\ttriggers\tnext\nleft\nlast\n'
+        printf '# unit\tactive\ttriggers\tnext\tleft\tlast\n'
         systemctl list-timers --all --no-pager 2>/dev/null | tail -n +2 || true
     } >"$OUTPUT_DIR/services/timers.tsv"
 
@@ -374,16 +375,19 @@ log "collecting user and group database"
 cp /etc/passwd "$OUTPUT_DIR/users/passwd"
 cp /etc/group "$OUTPUT_DIR/users/group"
 
-# UID/GID mapping
+# UID/GID mapping. getent consults every configured NSS source (files,
+# sssd, ldap, ...), not just the local /etc/passwd|group files - though a
+# directory service with enumeration disabled (a common sssd default) still
+# won't appear here; point lookups (getent passwd <name>) work regardless.
 {
     printf '# User ID to name mapping\n'
-    while IFS=: read -r name _ uid _; do
+    getent passwd | while IFS=: read -r name _ uid _; do
         printf '%s\t%s\t%s\n' "$uid" "$name" "user"
-    done </etc/passwd | sort -n
+    done | sort -n
     printf '\n# Group ID to name mapping\n'
-    while IFS=: read -r name _ gid _; do
+    getent group | while IFS=: read -r name _ gid _; do
         printf '%s\t%s\t%s\n' "$gid" "$name" "group"
-    done </etc/group | sort -n
+    done | sort -n
 } >"$OUTPUT_DIR/users/uid-gid-map.tsv"
 
 log "users: passwd, group, and uid/gid mapping captured"
@@ -529,16 +533,20 @@ mkdir -p -- "$OUTPUT_DIR/cron"
     done
 } >"$OUTPUT_DIR/cron/cron-directories.txt" 2>/dev/null || true
 
-# User crontabs (safely, don't fail if permission denied)
+# User crontabs (safely, don't fail if permission denied). Scans real home
+# directories rather than /etc/passwd - see the comment above the shell
+# configuration files block for why.
 {
     printf '# User crontabs\n'
-    while IFS=: read -r user _; do
+    for home in /root /home/*; do
+        [[ -d $home ]] || continue
+        user=$(stat -c '%U' -- "$home" 2>/dev/null) || user=$(basename -- "$home")
         cron_data=$(crontab -u "$user" -l 2>/dev/null | grep -v '^#' | grep -v '^$')
         if [[ -n $cron_data ]]; then
-            printf '\n## User: %s\n' "$user"
+            printf '\n## User: %s (%s)\n' "$user" "$home"
             printf '%s\n' "$cron_data"
         fi
-    done </etc/passwd
+    done
 } >"$OUTPUT_DIR/cron/user-crontabs.txt" 2>/dev/null || true
 
 log "cron: system and user cron jobs captured"
@@ -833,19 +841,22 @@ mkdir -p -- "$OUTPUT_DIR/environment"
     printf '\n# (Truncated; showing first 50)\n'
 } >"$OUTPUT_DIR/environment/global-env.txt" 2>/dev/null || true
 
-# Shell configuration files (names only, no content to avoid secrets)
+# Shell configuration files (names only, no content to avoid secrets).
+# Scans real home directories on disk rather than enumerating /etc/passwd or
+# getent passwd: a directory-service account (sssd/ldap) with enumeration
+# disabled - a common default - resolves fine by name but never appears in a
+# full passwd listing, so it would otherwise be silently skipped.
 {
     printf '# User Shell Configuration Files\n'
-    while IFS=: read -r user _ _ _ _ home _; do
-        [[ -d $home ]] && {
-            printf '\n## User: %s\n' "$user"
-            find "$home" -maxdepth 1 \( -name ".*rc" -o -name ".*profile" -o -name ".*env" \) -printf '%f (%l lines)\n' 2>/dev/null | while read -r line; do
-                lc=$(echo "$line" | sed 's/.*(\([0-9]*\) lines).*/\1/')
-                fn=$(echo "$line" | sed 's/ ([0-9]* lines)$//')
-                printf '  %s (%s lines)\n' "$fn" "$lc"
-            done
-        }
-    done </etc/passwd
+    for home in /root /home/*; do
+        [[ -d $home ]] || continue
+        user=$(stat -c '%U' -- "$home" 2>/dev/null) || user=$(basename -- "$home")
+        printf '\n## User: %s (%s)\n' "$user" "$home"
+        find "$home" -maxdepth 1 \( -name ".*rc" -o -name ".*profile" -o -name ".*env" \) -print 2>/dev/null | while read -r f; do
+            lc=$(wc -l <"$f" 2>/dev/null || printf '?')
+            printf '  %s (%s lines)\n' "$(basename -- "$f")" "$lc"
+        done
+    done
 } >"$OUTPUT_DIR/environment/shell-config-files.txt" 2>/dev/null || true
 
 # System environment (/etc/environment, /etc/profile.d/)
@@ -865,15 +876,6 @@ mkdir -p -- "$OUTPUT_DIR/environment"
 } >"$OUTPUT_DIR/environment/locale-tz.txt" 2>/dev/null || true
 
 log "environment: global env, shell configs, locale captured"
-
-# ---------------------------------------------------------------- done ---
-
-printf '\n'
-log "snapshot collection complete: $OUTPUT_DIR"
-printf 'Snapshot files:\n'
-find "$OUTPUT_DIR" -type f | wc -l | sed 's/^/  /'
-printf 'Total size:\n'
-du -sh "$OUTPUT_DIR" | sed 's/^/  /'
 
 # ------------------------------------------------------------ logs ---
 

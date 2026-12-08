@@ -121,13 +121,35 @@ sudo ./collect-system-snapshot.sh --output /tmp/snapshot --include-logs
 - **Logs:** last 50 systemd journal entries (optional with `--include-logs`)
 
 **Output:**
-~1 MB of text files, no secrets or credentials. Compress with `tar czf snapshot.tar.gz snapshot/` for archival or offline review (highly compressible).
+~1 MB of text files. This includes raw process listings (`ps aux`, which can
+expose secrets passed as command-line arguments), the first 50 sorted
+environment variables, and an unredacted copy of `~/.claude/settings.json` —
+review the snapshot before sharing it with anyone. Compress with
+`tar czf snapshot.tar.gz snapshot/` for archival or offline review (highly
+compressible).
+
+---
+
+## Rsync mirror (companion scripts)
+
+**`rsync-backup.sh`** / **`rsync-restore.sh`** — a separate, simplified alternative
+to the tar toolkit: a single incrementally-updated mirror instead of dated
+archives, with ACLs/xattrs/SELinux context off by default (opt-in via
+`--preserve-acls-xattrs`) so it avoids the permission/SELinux friction those can
+cause. Reuses the same exclude profiles as `backup.sh`, translated to rsync
+syntax. Works with any destination, not just exFAT/NTFS. No dated history - see
+[rsync-mirror.md](rsync-mirror.md) for the full comparison and usage.
+
+```bash
+./rsync/rsync-backup.sh --source /home/$USER --dest /run/media/$USER/MYSSD
+./rsync/rsync-restore.sh --backup /run/media/$USER/MYSSD/fedora-rsync-mirror/myhost/home-$USER --target /home/$USER
+```
 
 ---
 
 ## Shared library
 
-**`lib/common.sh`** — shared utilities sourced by backup.sh, restore.sh, and verify.sh
+**`lib/common.sh`** — shared utilities sourced by backup.sh, restore.sh, verify.sh, and rsync/rsync-backup.sh, rsync/rsync-restore.sh
 
 Provides:
 - Logging functions (info, warn, error)

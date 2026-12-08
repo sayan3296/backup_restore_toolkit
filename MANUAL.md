@@ -104,9 +104,9 @@ you based on the source:
 
 | Profile | File | Chosen when | Skips |
 |---|---|---|---|
-| `home` | `excludes-home.conf` | `--source` is a user's home directory | caches, trash, container storage, Flatpak data, VM images, browser caches |
-| `system` | `excludes-system.conf` | anything else (default) | `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, `/var/cache`, `/var/tmp`, crash dumps, container and VM image stores, swapfiles |
-| `minimal` | `excludes-minimal.conf` | never automatic — ask for it | only `lost+found`, systemd scratch dirs and `.Trash-*` |
+| `home` | `profiles/excludes-home.conf` | `--source` is a user's home directory | caches, trash, container storage, Flatpak data, VM images, browser caches |
+| `system` | `profiles/excludes-system.conf` | anything else (default) | `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, `/var/cache`, `/var/tmp`, crash dumps, container and VM image stores, swapfiles |
+| `minimal` | `profiles/excludes-minimal.conf` | never automatic — ask for it | only `lost+found`, systemd scratch dirs and `.Trash-*` |
 
 The preflight tells you which one it used:
 
@@ -320,7 +320,7 @@ Pick a different shipped profile:
 Or keep your own list rather than editing a shipped profile:
 
 ```bash
-cp excludes-home.conf my-excludes.conf
+cp profiles/excludes-home.conf my-excludes.conf
 # ... edit my-excludes.conf ...
 ./backup.sh --source /home/$USER --dest "$DISK" --excludes ./my-excludes.conf
 ```
@@ -803,7 +803,10 @@ hardware info and environment without backing up file contents. It answers quest
 "what packages were installed?", "what services were enabled?", "what hardware did I have?"
 during recovery or auditing.
 
-A snapshot is **~1 MB of text files** — highly compressible, no secrets or credentials.
+A snapshot is **~1 MB of text files** — highly compressible. It includes raw
+process listings (`ps aux`, which can expose secrets passed as command-line
+arguments), the first 50 sorted environment variables, and an unredacted copy
+of `~/.claude/settings.json` — review it before sharing with anyone.
 
 ### 6.1 Take a snapshot
 
@@ -951,7 +954,7 @@ head -20 ~/snapshot-20261127/cron/user-crontabs.txt
 ```
 
 ```
-# User: $USER
+## User: $USER (/home/$USER)
 0 2 * * * /usr/bin/backup-home
 30 */4 * * * /usr/local/bin/check-disk-space
 ```
