@@ -38,7 +38,26 @@ _emit() {
     return 0
 }
 
-log_init() { LOG_FILE=$1; }
+# Point the logger at a file. Refuses a symlink: _emit appends with '>>',
+# which writes through a link to whatever it targets, and several callers
+# use predictable names - $MIRROR_ROOT/rsync.log in a directory whose 0700
+# is best-effort (and does not persist on exFAT/NTFS at all), or a
+# timestamped name under /tmp. A planted link would otherwise let a backup
+# running as root append to an unrelated file.
+#
+# Warns and continues without a log rather than aborting: console output
+# is unaffected, and a restore during recovery should not be blocked by a
+# bad log path.
+log_init() {
+    local f=$1
+    if [[ -L $f ]]; then
+        LOG_FILE=''
+        warn "not logging to $f: it is a symlink, and appending would write through it to another file"
+        return 0
+    fi
+    LOG_FILE=$f
+    return 0
+}
 
 log()  { _emit INFO  1 "$@"; }
 warn() { WARN_COUNT=$((WARN_COUNT + 1)); _emit WARN  2 "$@"; }
