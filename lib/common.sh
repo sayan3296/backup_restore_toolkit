@@ -49,6 +49,21 @@ die_usage() { err "$@"; exit "$EX_USAGE"; }
 
 # ------------------------------------------------------------ environment --
 
+# Reject an option supplied with an empty value.
+#
+# Every script treats "variable still empty" as "option not given", which is
+# what makes defaults like --source falling back to $HOME work. An explicitly
+# empty argument is almost always an unset variable in a wrapper script
+# (--source "$DIR" with DIR unset), and silently reading it as "omitted"
+# turns a narrow operation into a broad one - a --source "" mirror would
+# synchronise the whole home. Fail instead, so the default only ever applies
+# when the option really was left out.
+need_value() {
+    local opt=$1 val=$2
+    [[ -n $val ]] || die_usage "$opt requires a non-empty value"
+    return 0
+}
+
 need_cmd() {
     local c
     for c in "$@"; do
@@ -213,6 +228,58 @@ require_rsync_mirror_dir() {
 
     [[ -d $dir/content ]] || die_usage "missing content/ - incomplete mirror: $dir"
     return 0
+}
+
+# Take a per-mirror lock, held until this process exits.
+#
+#   lock_mirror <mirror-root> exclusive|shared
+#
+# Backups take an exclusive lock, restores a shared one, so several
+# restores can read a mirror at once but none overlaps a backup writing it.
+# This protects the status field as much as the data: two concurrent
+# backups would otherwise let the first one's final "status=ok" land while
+# the second is still syncing, marking a half-written mirror complete and
+# re-enabling the destructive restore that status is supposed to prevent.
+#
+# Best-effort by design. A missing flock, or a mirror on read-only media,
+# warns and continues rather than blocking a restore that would succeed.
+MIRROR_LOCK_FD=''
+lock_mirror() {
+    local dir=$1 mode=$2 flag='-x'
+    [[ $mode == shared ]] && flag='-s'
+    if ! command -v flock >/dev/null 2>&1; then
+        warn "flock is not available, so concurrent runs on $dir cannot be detected"
+        return 0
+    fi
+    # Probe writability with an ordinary command first. Doing it as
+    # `exec {FD}>file 2>/dev/null` would attach that 2>/dev/null to the
+    # shell itself - exec redirections are permanent - silently muting
+    # every error message printed for the rest of the run.
+    if ! : >>"$dir/.lock" 2>/dev/null; then
+        warn "cannot create a lock file in $dir (read-only?), so concurrent runs cannot be detected"
+        return 0
+    fi
+    exec {MIRROR_LOCK_FD}>>"$dir/.lock"
+    flock "$flag" -n "$MIRROR_LOCK_FD" || \
+        die_usage "another rsync-backup.sh or rsync-restore.sh is already working on $dir"
+    return 0
+}
+
+# Collapse the redundant forms of a relative selection to one canonical
+# spelling, so a guard can compare against it. "." and every way of
+# writing it ("./.", "././.", ".//.", "./") all normalise to "." - the
+# caller is then free to reject that single value instead of trying to
+# enumerate the spellings. Does not resolve "..", which validate_relpath
+# rejects outright, nor symlinks, which the caller resolves separately.
+norm_relpath() {
+    local p=$1
+    while [[ $p == *//* ]]; do p=${p//\/\//\/}; done
+    while [[ $p == ./* ]]; do p=${p#./}; done
+    while [[ $p == *"/./"* ]]; do p=${p//\/.\//\/}; done
+    while [[ $p == */. ]]; do p=${p%/.}; done
+    p=${p%/}
+    [[ -z $p ]] && p='.'
+    printf '%s' "$p"
 }
 
 # Reject anything that could escape the restore target.
