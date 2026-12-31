@@ -1,7 +1,10 @@
-<h1 align="center">backup_restore_toolkit</h1>
+<h1 align="center">Backup Restore Toolkit</h1>
+
+<p align="center"><code>backup_restore_toolkit</code></p>
 
 <p align="center">
-  <strong>Back up Linux to a Windows-compatible drive without losing a single permission bit.</strong>
+  <strong>Back up Linux to a Windows-compatible drive without losing a single permission bit.</strong><br>
+  <sub>Plus incremental rsync mirroring, and direct machine-to-machine migration over ssh.</sub>
 </p>
 
 <p align="center">
@@ -14,13 +17,13 @@
 
 ---
 
-## The problem
+## ⚠️ The problem
 
 You want your backup drive readable on Windows, so it's exFAT or NTFS. Those
 filesystems cannot store UNIX ownership, modes, ACLs, or SELinux contexts — so
 `rsync -a` and `cp -a` silently drop them. You find out at restore time.
 
-## The approach
+## 📦 The approach
 
 Metadata travels **inside** pax-format tar archives, which the destination
 filesystem only ever sees as opaque files. Nothing depends on what exFAT can or
@@ -36,7 +39,7 @@ file instead of streaming the whole backup. See
 
 ---
 
-## See it run
+## ▶️ See it run
 
 ```console
 $ ./rsync/rsync-backup.sh --source /home/alice --dest /run/media/alice/MYSSD
@@ -66,7 +69,7 @@ itself afterwards. `--dry-run` shows the same preview and writes nothing.
 
 ---
 
-## Which tool do I want?
+## 🧭 Which tool do I want?
 
 | | **tar toolkit** | **rsync companion** |
 |---|---|---|
@@ -82,7 +85,7 @@ Both share one set of exclude profiles and the same safety model.
 
 ---
 
-## Quick start
+## 🚀 Quick start
 
 ```bash
 # Install dependencies
@@ -132,7 +135,7 @@ Run `<script> --help` for complete options.
 
 ---
 
-## At a glance
+## 📋 At a glance
 
 **Scripts**
 
@@ -169,7 +172,7 @@ of a live source. These are documented tradeoffs, not oversights — see
 
 ---
 
-## Documentation
+## 📚 Documentation
 
 | Document | Contains |
 |---|---|
@@ -187,6 +190,6 @@ of a live source. These are documented tradeoffs, not oversights — see
 
 ---
 
-## License
+## ⚖️ License
 
 GNU General Public License v3.0 — see [LICENSE](LICENSE)
