@@ -71,10 +71,10 @@ while (($#)); do
     case $1 in
         --source)         SRC=${2-};        shift 2 ;;
         --dest)           DEST=${2-};       shift 2 ;;
-        --excludes)       EXCLUDES=${2-};   shift 2 ;;
-        --profile)        PROFILE=${2-};    shift 2 ;;
-        --name)           LABEL=${2-};      shift 2 ;;
-        --compress-level) LEVEL=${2-};      shift 2 ;;
+        --excludes)       EXCLUDES=${2-}; need_value --excludes "$EXCLUDES";             shift 2 ;;
+        --profile)        PROFILE=${2-};  need_value --profile "$PROFILE";               shift 2 ;;
+        --name)           LABEL=${2-};    need_value --name "$LABEL";                    shift 2 ;;
+        --compress-level) LEVEL=${2-};    need_value --compress-level "$LEVEL";          shift 2 ;;
         --resume)         RESUME=1;         shift ;;
         --estimate)       DO_ESTIMATE=1;    shift ;;
         --no-verify)      DO_VERIFY=0;      shift ;;

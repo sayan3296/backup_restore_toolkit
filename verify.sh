@@ -58,7 +58,7 @@ EOF
 while (($#)); do
     case $1 in
         --backup)    BACKUP_DIR=${2-};      shift 2 ;;
-        --source)    SOURCE_OVERRIDE=${2-}; shift 2 ;;
+        --source)    SOURCE_OVERRIDE=${2-}; need_value --source "$SOURCE_OVERRIDE"; shift 2 ;;
         --sample)    SAMPLE=${2-};          shift 2 ;;
         --quick)     TIER=quick;            shift ;;
         --standard)  TIER=standard;         shift ;;
