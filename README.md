@@ -34,6 +34,26 @@ sudo ./restore.sh --backup /path/to/backup --target /home/$USER
 ./collect-system-snapshot.sh --output /tmp/snapshot
 ```
 
+Rsync companion — a live mirror instead of dated archives, so re-runs
+transfer only what changed. Needs two more packages; the core toolkit
+above deliberately does not depend on them:
+
+```bash
+# Extra dependencies (openssh-clients only for rsync-mirror.sh)
+sudo dnf install -y rsync openssh-clients
+
+# Mirror a home directory to a disk (re-run later to pick up changes)
+./rsync/rsync-backup.sh --source /home/$USER --dest /run/media/$USER/MYSSD
+
+# Restore from that mirror into an empty staging directory, then compare
+./rsync/rsync-restore.sh \
+  --backup /run/media/$USER/MYSSD/fedora-rsync-mirror/myhost/home-$USER \
+  --target /var/tmp/restore-staging
+
+# Copy straight to another laptop over ssh - preview it first
+./rsync/rsync-mirror.sh --target $USER@new-laptop --dry-run
+```
+
 Run `<script> --help` for complete options.
 
 ## Documentation
