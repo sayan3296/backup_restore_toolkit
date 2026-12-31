@@ -64,8 +64,8 @@ while (($#)); do
         --backup)               BACKUP_DIR=${2-};     shift 2 ;;
         --target)               TARGET=${2-};         shift 2 ;;
         --only)                 ONLY+=("${2-}");      shift 2 ;;
-        --profile)              PROFILE=${2-};        shift 2 ;;
-        --excludes)             EXCLUDES=${2-};       shift 2 ;;
+        --profile)              PROFILE=${2-};     need_value --profile "$PROFILE";      shift 2 ;;
+        --excludes)             EXCLUDES=${2-};    need_value --excludes "$EXCLUDES";    shift 2 ;;
         --delete)               DELETE=1;             shift ;;
         --preserve-acls-xattrs) PRESERVE_ACLX=1;      shift ;;
         --compress)             COMPRESS=1;           shift ;;
@@ -85,10 +85,16 @@ require_rsync_mirror_dir "$BACKUP_DIR"
 BACKUP_DIR=$(cd -- "$BACKUP_DIR" && pwd -P)
 CONTENT="$BACKUP_DIR/content"
 META="$BACKUP_DIR/rsync.meta"
+# content/ is what rsync actually reads, and it may be a symlink pointing
+# somewhere else entirely. Resolve it once, here, so both the overlap
+# checks and the --only containment test compare against where the data
+# really lives rather than where the mirror directory happens to sit.
+CONTENT_REAL=$(cd -- "$CONTENT" && pwd -P) || die_usage "cannot resolve the mirror's content directory: $CONTENT"
 
 ORIG_SOURCE=$(meta_get "$META" source || printf 'unknown')
 ORIG_USER=$(meta_get "$META" user     || printf 'unknown')
 ORIG_HOST=$(meta_get "$META" host     || printf 'unknown')
+ORIG_STATUS=$(meta_get "$META" status || printf 'unknown')
 
 # ----------------------------------------------------------------- list ---
 
@@ -107,28 +113,76 @@ fi
 
 [[ -n $TARGET ]] || { usage >&2; die_usage "--target is required (use --list to inspect a mirror)"; }
 
+# A mirror that is anything short of a confirmed-clean backup does not
+# describe everything the source held. Deleting target files merely because
+# such a mirror lacks them destroys data that was never backed up in the
+# first place, and nothing here can undo it.
+#
+# 'ok' is the only status that qualifies. 'ok_with_warnings' does not:
+# rsync-backup.sh raises it for exit 23 as well as 24, and 23 is a partial
+# transfer caused by an error - precisely the case where files are missing
+# from the mirror for a reason that has nothing to do with the source. It
+# is also set when the post-sync verify still saw differences. Restoring
+# what the mirror does contain stays available - just without --delete.
+assert_delete_allowed() {
+    local st=$1
+    ((DELETE)) || return 0
+    if [[ $st != ok ]]; then
+        die_usage "refusing --delete: this mirror is marked '$st' rather than 'ok', so it may not hold everything the source had, and --delete would remove target files that were never backed up. Re-run the backup until it reports 'ok', or restore without --delete."
+    fi
+    return 0
+}
+assert_delete_allowed "$ORIG_STATUS"
+
 # ------------------------------------------------------------ selection ---
 
 if [[ -n $EXCLUDES && -n $PROFILE ]]; then
     die_usage "--excludes and --profile are mutually exclusive"
 fi
+EXCLUDES_KIND=''
 if [[ -n $PROFILE ]]; then
     case $PROFILE in
         home|system|minimal) ;;
         *) die_usage "--profile must be home, system or minimal; got: $PROFILE" ;;
     esac
     EXCLUDES="$REPO_ROOT/profiles/excludes-$PROFILE.conf"
+    EXCLUDES_KIND=profile
+elif [[ -n $EXCLUDES ]]; then
+    EXCLUDES_KIND=custom
 fi
 if [[ -n $EXCLUDES ]]; then
+    [[ -f $EXCLUDES ]] || die_usage "not a regular file: $EXCLUDES"
     [[ -r $EXCLUDES ]] || die_usage "exclude file not readable: $EXCLUDES"
 fi
 
 ONLY_NORM=()
+# CONTENT_REAL is resolved once near the top, alongside BACKUP_DIR.
 for p in "${ONLY[@]}"; do
-    p=${p#./}
-    p=${p%/}
+    # Before normalising: an empty argument is a caller mistake (an unset
+    # variable in a wrapper script), not a request for the whole tree, and
+    # norm_relpath turns it into "." which would read as exactly that.
+    [[ -n $p ]] || die_usage "--only was given an empty path"
+    # Normalise: "." has many spellings ("./.", "././.", ".//.") and the
+    # guard below has to catch all of them, not just the literal dot.
+    p=$(norm_relpath "$p")
     validate_relpath "$p" || die_usage "invalid --only path"
-    [[ -e "$CONTENT/$p" ]] || die_usage "path not present in this mirror: $p"
+    # "." selects the whole content tree, but having any selection at all
+    # is what skips the non-empty-target and --force guards below, so it
+    # would restore everything past the very checks meant to govern that.
+    if [[ $p == '.' ]]; then
+        die_usage "--only '$p' selects the entire mirror - omit --only to restore everything, so the non-empty target guard applies"
+    fi
+    # -L too: a dangling symlink fails -e (it follows to a missing target)
+    # but rsync --links can still restore the symlink itself.
+    [[ -e "$CONTENT/$p" || -L "$CONTENT/$p" ]] || die_usage "path not present in this mirror: $p"
+    # The selected item may itself be a symlink, but an intermediate
+    # component must not lead outside the mirror's content tree.
+    parent_dir=$(dirname -- "$CONTENT/$p")
+    resolved_parent=$(cd -- "$parent_dir" 2>/dev/null && pwd -P) || die_usage "cannot resolve path: $p"
+    case "$resolved_parent" in
+        "$CONTENT_REAL"|"$CONTENT_REAL"/*) ;;
+        *) die_usage "path escapes the mirror content tree via a symlink: $p" ;;
+    esac
     ONLY_NORM+=("$p")
 done
 
@@ -145,19 +199,58 @@ fi
 if [[ -e $TARGET && ! -d $TARGET ]]; then
     die_usage "target exists and is not a directory: $TARGET"
 fi
-if ((DRY_RUN)); then
-    TARGET=$(realpath -m -- "$TARGET")
-else
-    mkdir -p -- "$TARGET"
-    TARGET=$(cd -- "$TARGET" && pwd -P)
-fi
+TARGET=$(realpath -m -- "$TARGET")
 [[ $TARGET != '/' ]] || die_usage "refusing to restore into / - name a real directory"
 
-case "$BACKUP_DIR/" in
-    "$TARGET"/*) die_usage "the mirror directory is inside the restore target" ;;
+# Reject equality and overlap in BOTH directions, before anything is
+# created: restoring a mirror into itself, or into a directory beneath it,
+# would have rsync reading back what it is still writing.
+backup_prefix=$BACKUP_DIR
+target_prefix=$TARGET
+[[ $backup_prefix == '/' ]] && backup_prefix=''
+[[ $target_prefix == '/' ]] && target_prefix=''
+if [[ $TARGET == "$BACKUP_DIR" ]]; then
+    die_usage "the restore target is the mirror directory itself: $TARGET"
+fi
+case "$BACKUP_DIR" in
+    "$target_prefix"/*) die_usage "the mirror directory $BACKUP_DIR is inside the restore target $TARGET" ;;
+esac
+case "$TARGET" in
+    "$backup_prefix"/*) die_usage "the restore target $TARGET is inside the mirror directory $BACKUP_DIR" ;;
 esac
 
-target_is_empty() { [[ -z $(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]; }
+# The same pair of checks against the RESOLVED content directory. When
+# content/ is a symlink the two can differ: the mirror directory may sit
+# well outside the target while the data it serves lives inside it, which
+# would have rsync reading from the tree it is writing to.
+content_prefix=$CONTENT_REAL
+[[ $content_prefix == '/' ]] && content_prefix=''
+if [[ $TARGET == "$CONTENT_REAL" ]]; then
+    die_usage "the restore target is the mirror's content directory itself: $TARGET"
+fi
+case "$CONTENT_REAL" in
+    "$target_prefix"/*) die_usage "the mirror's content directory resolves to $CONTENT_REAL, which is inside the restore target $TARGET" ;;
+esac
+case "$TARGET" in
+    "$content_prefix"/*) die_usage "the restore target $TARGET is inside the mirror's content directory $CONTENT_REAL" ;;
+esac
+
+if ((DRY_RUN == 0)); then
+    mkdir -p -- "$TARGET" || die_usage "cannot create the restore target: $TARGET"
+    TARGET=$(cd -- "$TARGET" && pwd -P) || die_usage "cannot enter the restore target: $TARGET"
+fi
+
+# A target that does not exist yet is empty. One that cannot be read is
+# NOT assumed empty: swallowing find's status would clear the non-empty
+# guard and allow a whole-mirror restore over files we could not see.
+target_is_empty() {
+    local out
+    [[ -d $1 ]] || return 0
+    if ! out=$(find "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null); then
+        die_usage "cannot determine whether $1 is empty (find failed - permissions?). Refusing to continue rather than assume it is."
+    fi
+    [[ -z $out ]]
+}
 
 if ((${#ONLY_NORM[@]} == 0)) && ! target_is_empty "$TARGET" && ((FORCE == 0)); then
     die_usage "target is not empty: $TARGET (pass --force to restore the whole mirror into it anyway)"
@@ -185,10 +278,60 @@ cleanup() { rm -rf -- "$TMPDIR_RUN"; }
 trap cleanup EXIT
 
 EXCLUDE_ARGS=()
+
+# Whatever the backup skipped is, by definition, absent from content/ - so
+# a --delete restore would see those paths on the target, find no
+# counterpart, and remove them. The home profile skips things that are
+# large but NOT cheaply replaceable: .local/share/libvirt/images,
+# .local/share/containers, Steam, vagrant boxes. Restoring a home after a
+# disk swap would wipe the VMs.
+#
+# rsync already protects excluded paths on the receiver from --delete (that
+# is what --delete-excluded exists to override, and it is deliberately not
+# used here), so replaying the backup's own saved pattern list is enough.
+if ((DELETE)); then
+    MIRROR_EXCLUDES="$BACKUP_DIR/excludes.used"
+    if [[ ! -f $MIRROR_EXCLUDES || ! -r $MIRROR_EXCLUDES ]]; then
+        die_usage "refusing --delete: this mirror has no readable excludes.used, so the paths its backup deliberately skipped cannot be identified - and --delete would remove exactly those from the target. Restore without --delete."
+    fi
+    # Zero bytes is never a legitimate excludes.used: translate_excludes_rsync()
+    # always writes a header, so even a profile that contributes no patterns
+    # at all produces several comment lines. An empty file therefore means
+    # truncation, and rsync would silently read it as "nothing is protected"
+    # - the one interpretation that deletes the data the backup skipped.
+    if [[ ! -s $MIRROR_EXCLUDES ]]; then
+        die_usage "refusing --delete: $MIRROR_EXCLUDES is empty, which no backup produces - it has been truncated, so the paths the backup skipped can no longer be identified and --delete would remove them. Re-run the backup to regenerate it, or restore without --delete."
+    fi
+    EXCLUDE_ARGS+=(--exclude-from "$MIRROR_EXCLUDES")
+    log "--delete: replaying the backup's own exclusions from excludes.used so paths it skipped are not deleted from the target"
+fi
+
 if [[ -n $EXCLUDES ]]; then
     EXCLUDES_USED="$TMPDIR_RUN/excludes.used"
-    translate_excludes_rsync "$CONTENT" "$EXCLUDES" "$EXCLUDES_USED"
-    EXCLUDE_ARGS=(--exclude-from "$EXCLUDES_USED")
+    # Patterns are written in terms of the ORIGINAL filesystem layout
+    # (/var/cache, /home/u/.cache), not the mirror's path on the backup
+    # disk. content/ reproduces that layout, so translating against the
+    # recorded source yields exactly the relative patterns rsync needs
+    # when the transfer root is content/. Translating against $CONTENT
+    # instead would classify every absolute pattern as "outside" and drop
+    # it silently.
+    exc_root=$ORIG_SOURCE
+    if [[ $exc_root != /* ]]; then
+        warn "this mirror does not record the source it was taken from, so absolute exclude patterns cannot be mapped onto its content and will be dropped"
+        exc_root=$CONTENT
+    fi
+    translate_excludes_rsync "$exc_root" "$EXCLUDES" "$EXCLUDES_USED"
+    log "exclude ${EXCLUDES_KIND} ($(basename -- "$EXCLUDES")): $EXC_KEPT pattern(s) applied, $EXC_DROPPED outside $exc_root"
+    # A profile legitimately carries patterns for trees this mirror never
+    # held (the system profile against a /home mirror), so only flag drops
+    # for a hand-written list, where they usually mean the wrong syntax or
+    # the wrong root.
+    if [[ $EXCLUDES_KIND == custom ]] && ((EXC_DROPPED > 0)); then
+        warn "custom --excludes: $EXC_DROPPED of $((EXC_KEPT + EXC_DROPPED)) pattern(s) were dropped as outside $exc_root - check they use tar-exclude syntax and match the mirror's original source:"
+        grep '^# dropped' -- "$EXCLUDES_USED" | head -n 5 | sed 's/^/    | /' >&2 || true
+    fi
+    # += not =, so a --delete run keeps the mirror's own exclusions above.
+    EXCLUDE_ARGS+=(--exclude-from "$EXCLUDES_USED")
 fi
 
 # ------------------------------------------------------------- summary ----
@@ -204,8 +347,30 @@ printf 'Delete mode ...... %s\n' "$( ((DELETE)) && printf 'ON - target becomes a
 ((DRY_RUN)) && printf 'Mode ............. DRY RUN, nothing will be written\n' || true
 printf '\n'
 
+# The mirror records its own outcome. Anything other than a clean finish
+# means the content tree may be partial, so say so before restoring from it.
+case $ORIG_STATUS in
+    ok) ;;
+    in_progress) warn "this mirror is marked '$ORIG_STATUS': the backup that wrote it never finished, so the content may be incomplete" ;;
+    failed)      warn "this mirror is marked '$ORIG_STATUS': the backup that wrote it reported errors, so the content may be incomplete" ;;
+    *)           warn "this mirror is marked '$ORIG_STATUS' rather than 'ok' - the content may be incomplete" ;;
+esac
+
 if ((DRY_RUN == 0)); then
     confirm "Proceed with restore?" || die_usage "aborted by user"
+    # Shared: concurrent restores from one mirror are fine, a backup
+    # writing it at the same time is not. Skipped for --dry-run, which
+    # promises to write nothing - including a lock file.
+    lock_mirror "$BACKUP_DIR" shared
+    # The status read at startup is stale by now: confirm can wait on the
+    # user indefinitely, and a backup could have run and failed in that
+    # window. Re-read it under the lock before anything is written.
+    FRESH_STATUS=$(meta_get "$META" status || printf 'unknown')
+    if [[ $FRESH_STATUS != "$ORIG_STATUS" ]]; then
+        warn "this mirror's status changed from '$ORIG_STATUS' to '$FRESH_STATUS' while waiting - another backup ran in the meantime"
+        ORIG_STATUS=$FRESH_STATUS
+    fi
+    assert_delete_allowed "$FRESH_STATUS"
     if [[ -w $BACKUP_DIR ]]; then
         log_init "$BACKUP_DIR/restore.log"
     else
