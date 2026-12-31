@@ -21,11 +21,17 @@ The trailing slash on `"$HOME/"` copies the contents of your home into the desti
 ## 2. Estimate the transfer size before copying
 
 ```bash
-rsync -aHn --stats --exclude-from="$HOME/migration-excludes.txt" \
-  -- "$HOME/" "$dest" | tail -n 20
+rsync -aHn --stats -- "$HOME/" "$dest" | tail -n 20
 ```
 
 Dropping `i` skips the per-file itemization so only the summary prints. `--stats` reports the total file count and size, which tells you how much free space the destination needs and roughly how long the real transfer will take.
+
+Add the same `--exclude`/`--exclude-from` options you intend to use for the real copy, or the estimate will be larger than the transfer. Once you have an exclusion list (see [section 5](#5-reuse-an-exclusion-list)):
+
+```bash
+rsync -aHn --stats --exclude-from="$HOME/migration-excludes.txt" \
+  -- "$HOME/" "$dest" | tail -n 20
+```
 
 ## 3. Skip top-level directories and generated folders anywhere
 

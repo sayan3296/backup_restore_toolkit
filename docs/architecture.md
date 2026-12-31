@@ -1,5 +1,9 @@
 # Architecture
 
+This page covers the main structural decisions. If you are about to change the
+code, read [design.md](design.md) as well - it documents the invariants, the
+safety model, and the bash pitfalls specific to this codebase.
+
 ## Why archives and not rsync?
 
 The backup disk stays exFAT/NTFS so Windows can use it. Those filesystems cannot store UNIX ownership, modes, ACLs or the `security.selinux` extended attribute, so a plain file-tree copy (`rsync -a`, `cp -a`) **cannot** preserve them.

@@ -41,6 +41,7 @@ Run `<script> --help` for complete options.
 | Document | Contains |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Design decisions, why tar/pax/metadata approach |
+| [docs/design.md](docs/design.md) | Contributor guide: invariants, safety model, shared helpers, bash pitfalls |
 | [docs/requirements.md](docs/requirements.md) | Dependencies and version requirements |
 | [docs/features.md](docs/features.md) | Scripts overview and capabilities |
 | [docs/disk-layout.md](docs/disk-layout.md) | Output directory structure and format |
@@ -69,8 +70,10 @@ Run `<script> --help` for complete options.
 - One archive per top-level entry (selective restore reads only what it needs)
 - Works with any directory tree (home, /etc, /srv, data volumes, multiple sources on one disk)
 - The core toolkit needs no Python, no borg/restic; just POSIX shell, tar and zstd.
-  An optional rsync-based companion lives in `rsync/` (`rsync-backup.sh`/
-  `rsync-restore.sh`) for fast incremental mirroring - see [docs/rsync-mirror.md](docs/rsync-mirror.md)
+  An optional rsync-based companion lives in `rsync/` for fast incremental
+  mirroring: `rsync-backup.sh`/`rsync-restore.sh` mirror to a disk, and
+  `rsync-mirror.sh` copies straight to another host over ssh - see
+  [docs/rsync-mirror.md](docs/rsync-mirror.md)
 - No encryption (archives are readable; keep the disk physically secure)
 
 ## License
